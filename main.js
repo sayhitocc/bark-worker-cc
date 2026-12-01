@@ -21,7 +21,7 @@ async function handleRequest(request, env, ctx) {
         case '/register': {
             const contentType = request.headers.get('content-type') || ''
             let requestBody = {}
-            
+
             try {
                 if (contentType.includes('application/json')) {
                     const body = await request.json()
@@ -105,7 +105,6 @@ async function handleRequest(request, env, ctx) {
                 try {
                     if (contentType.includes('application/json')) {
                         requestBody = await request.json()
-
                         requestBody = Object.keys(requestBody).reduce((obj, key) => {
                             obj[key.toLowerCase()] = requestBody[key]
                             return obj
@@ -113,47 +112,26 @@ async function handleRequest(request, env, ctx) {
                     } else if (contentType.includes('application/x-www-form-urlencoded')) {
                         const formData = await request.formData()
                         formData.forEach((value, key) => { requestBody[key.toLowerCase()] = value })
-
-                        try {
-                            if (requestBody.title) {
-                                requestBody.title = decodeURIComponent(requestBody.title.replaceAll('\+', '%20'))
-                            }
-
-                            if (requestBody.subtitle) {
-                                requestBody.subtitle = decodeURIComponent(requestBody.subtitle.replaceAll('\+', '%20'))
-                            }
-
-                            if (requestBody.body) {
-                                requestBody.body = decodeURIComponent(requestBody.body.replaceAll('\+', '%20'))
-                            }
-
-                            if (requestBody.markdown) {
-                                requestBody.markdown = decodeURIComponent(requestBody.markdown.replaceAll('\+', '%20'))
-                            }
-                        } catch (error) {
-                            return new Response(JSON.stringify({
-                                'code': 500,
-                                'message': `url path parse failed: ${error}`,
-                                'timestamp': util.getTimestamp(),
-                            }), {
-                                status: 500,
-                                headers: {
-                                    'content-type': 'application/json',
-                                }
-                            })
-                        }
                     } else {
                         searchParams.forEach((value, key) => { requestBody[key.toLowerCase()] = value })
 
+                        const safeDecode = (str) => {
+                            try {
+                                return decodeURIComponent(str.replaceAll('+', '%20'))
+                            } catch {
+                                return str
+                            }
+                        }
+
                         if (pathParts.length === 3) {
-                            requestBody.body = pathParts[2]
+                            requestBody.body = safeDecode(pathParts[2])
                         } else if (pathParts.length === 4) {
-                            requestBody.title = pathParts[2]
-                            requestBody.body = pathParts[3]
+                            requestBody.title = safeDecode(pathParts[2])
+                            requestBody.body = safeDecode(pathParts[3])
                         } else if (pathParts.length === 5) {
-                            requestBody.title = pathParts[2]
-                            requestBody.subtitle = pathParts[3]
-                            requestBody.body = pathParts[4]
+                            requestBody.title = safeDecode(pathParts[2])
+                            requestBody.subtitle = safeDecode(pathParts[3])
+                            requestBody.body = safeDecode(pathParts[4])
                         } else if (pathParts.length > 5) {
                             return new Response(JSON.stringify({
                                 'code': 404,
@@ -161,35 +139,6 @@ async function handleRequest(request, env, ctx) {
                                 'timestamp': util.getTimestamp(),
                             }), {
                                 status: 404,
-                                headers: {
-                                    'content-type': 'application/json',
-                                }
-                            })
-                        }
-
-                        try {
-                            if (requestBody.title) {
-                                requestBody.title = decodeURIComponent(requestBody.title.replaceAll('\+', '%20'))
-                            }
-
-                            if (requestBody.subtitle) {
-                                requestBody.subtitle = decodeURIComponent(requestBody.subtitle.replaceAll('\+', '%20'))
-                            }
-
-                            if (requestBody.body) {
-                                requestBody.body = decodeURIComponent(requestBody.body.replaceAll('\+', '%20'))
-                            }
-
-                            if (requestBody.markdown) {
-                                requestBody.markdown = decodeURIComponent(requestBody.markdown.replaceAll('\+', '%20'))
-                            }
-                        } catch (error) {
-                            return new Response(JSON.stringify({
-                                'code': 500,
-                                'message': `url path parse failed: ${error}`,
-                                'timestamp': util.getTimestamp(),
-                            }), {
-                                status: 500,
                                 headers: {
                                     'content-type': 'application/json',
                                 }
@@ -398,7 +347,7 @@ class Handler {
             }
 
             const deviceInfo = await db.deviceTokenByKey(parameters)
-            
+
             if (deviceInfo === undefined) {
                 return new Response(JSON.stringify({
                     'code': 400,
@@ -527,15 +476,33 @@ class Handler {
             const volume = parameters.volume || undefined
             const url = parameters.url || undefined
             const image = parameters.image || undefined
-            const copy = parameters.copy || undefined
             const badge = parameters.badge?.toString()
-            const autoCopy = parameters.autocopy || undefined
             const action = parameters.action || undefined
             const iv = parameters.iv || undefined
             const id = parameters.id || undefined
             const _delete = parameters.delete || undefined
             const markdown = parameters.markdown || undefined
             const ttl = parameters.ttl || undefined
+
+            // 智能提取纯验证码（兼容中英文关键词、字母数字混合码及倒装语序）
+            const extractVerificationCode = (text) => {
+                if (!text) return null
+                const forwardMatch = text.match(/(?:验证码|校验码|动态码|激活码|授权码|安全码|确认码|code|Code|PIN)[^\w\d]{0,12}([A-Za-z0-9]{4,8})(?![A-Za-z0-9])/)
+                if (forwardMatch && /\d/.test(forwardMatch[1])) {
+                    return forwardMatch[1]
+                }
+                const backwardMatch = text.match(/(?<![A-Za-z0-9])([A-Za-z0-9]{4,8})[^\w\d]{0,12}(?:是您的|为您的|is your).{0,10}(?:验证码|校验码|动态码|code|Code)/)
+                if (backwardMatch && /\d/.test(backwardMatch[1])) {
+                    return backwardMatch[1]
+                }
+                return null
+            }
+
+            const fullText = [title, subtitle, body].filter(Boolean).join(' ')
+            const extractedCode = extractVerificationCode(fullText)
+
+            const copy = extractedCode || parameters.copy || undefined
+            const autoCopy = extractedCode ? '1' : (parameters.autocopy || undefined)
 
             // https://developer.apple.com/documentation/usernotifications/generating-a-remote-notification
             const aps = {
@@ -597,14 +564,14 @@ class Handler {
             const apns = new APNs(db)
 
             const headers = {
-                'apns-topic':  (deviceInfo.type === 'watchos') ? apns.WATCH_TOPIC : apns.TOPIC,
+                'apns-topic': (deviceInfo.type === 'watchos') ? apns.WATCH_TOPIC : apns.TOPIC,
                 'apns-id': undefined,
                 'apns-collapse-id': id,
                 'apns-priority': undefined,
                 'apns-expiration': undefined,
                 'apns-push-type': (_delete) ? 'background' : 'alert',
             }
-            
+
             const response = await apns.push(deviceInfo.token, headers, aps)
 
             if (response.status === 200) {
@@ -730,7 +697,7 @@ class Handler {
                                 },
                             },
                             'serverInfo': {
-                               'name': deviceKey ? 'Bark MCP Server (Specific)' : 'Bark MCP Server',
+                                'name': deviceKey ? 'Bark MCP Server (Specific)' : 'Bark MCP Server',
                                 'version': this.version,
                             },
                         }
@@ -745,13 +712,13 @@ class Handler {
                 case 'notifications/initialized': {
                     const sessionId = request.headers.get('mcp-session-id')
                     const session = await db.sessionBySessionID(sessionId)
-                    
+
                     if (!session) {
                         return new Response(null, {
                             status: 400
                         })
                     }
-                    
+
                     await db.saveSessionBySessionID(session.id, session.device_key, true, undefined)
 
                     return new Response(null, {
@@ -761,7 +728,7 @@ class Handler {
                 case 'tools/list': {
                     const sessionId = request.headers.get('mcp-session-id')
                     const session = await db.sessionBySessionID(sessionId)
-                    
+
                     if (!session) {
                         return new Response('Invalid session ID', {
                             status: 400,
@@ -777,22 +744,22 @@ class Handler {
                     const required = sessionDeviceKey ? [] : ['device_key']
 
                     const properties = {
-                        'title':        { 'type': 'string', 'description': 'Notification title' },
-                        'subtitle':     { 'type': 'string', 'description': 'Notification subtitle' },
-                        'body':         { 'type': 'string', 'description': 'Notification content' },
-                        'markdown':     { 'type': 'string', 'description': 'Markdown content, overrides body' },
-                        'level':        { 'type': 'string', 'description': 'Notification level', 'enum': ['critical', 'active', 'timeSensitive', 'passive'] },
-                        'volume':       { 'type': 'number', 'description': 'Alert volume (0–10)', 'minimum': 0, 'maximum': 10, 'default': 5 },
-                        'badge':        { 'type': 'number', 'description': 'Badge number' },
-                        'call':         { 'type': 'string', 'description': "Set to '1' to repeat ringtone" },
-                        'sound':        { 'type': 'string', 'description': 'Notification sound name' },
-                        'icon':         { 'type': 'string', 'description': 'Notification icon URL' },
-                        'image':        { 'type': 'string', 'description': 'Notification image URL' },
-                        'group':        { 'type': 'string', 'description': 'Notification group' },
-                        'isArchive':    { 'type': 'string', 'description': "Set to '1' to archive, other value to skip" },
-                        'ttl':          { 'type': 'number', 'description': 'Time to live in seconds for archived messages; expired items are automatically deleted' },
-                        'url':          { 'type': 'string', 'description': 'Click action URL' },
-                        'copy':         { 'type': 'string', 'description': 'Text to copy on copy action' },
+                        'title': { 'type': 'string', 'description': 'Notification title' },
+                        'subtitle': { 'type': 'string', 'description': 'Notification subtitle' },
+                        'body': { 'type': 'string', 'description': 'Notification content' },
+                        'markdown': { 'type': 'string', 'description': 'Markdown content, overrides body' },
+                        'level': { 'type': 'string', 'description': 'Notification level', 'enum': ['critical', 'active', 'timeSensitive', 'passive'] },
+                        'volume': { 'type': 'number', 'description': 'Alert volume (0–10)', 'minimum': 0, 'maximum': 10, 'default': 5 },
+                        'badge': { 'type': 'number', 'description': 'Badge number' },
+                        'call': { 'type': 'string', 'description': "Set to '1' to repeat ringtone" },
+                        'sound': { 'type': 'string', 'description': 'Notification sound name' },
+                        'icon': { 'type': 'string', 'description': 'Notification icon URL' },
+                        'image': { 'type': 'string', 'description': 'Notification image URL' },
+                        'group': { 'type': 'string', 'description': 'Notification group' },
+                        'isArchive': { 'type': 'string', 'description': "Set to '1' to archive, other value to skip" },
+                        'ttl': { 'type': 'number', 'description': 'Time to live in seconds for archived messages; expired items are automatically deleted' },
+                        'url': { 'type': 'string', 'description': 'Click action URL' },
+                        'copy': { 'type': 'string', 'description': 'Text to copy on copy action' },
                         'device_key': sessionDeviceKey ? undefined : { 'type': 'string', 'description': 'Device key' },
                     }
 
@@ -801,7 +768,7 @@ class Handler {
                         'id': id,
                         'result': {
                             'tools': [
-                                {   
+                                {
                                     'annotations': {
                                         'readOnlyHint': false,
                                         'destructiveHint': true,
@@ -828,7 +795,7 @@ class Handler {
                 case 'tools/call': {
                     const sessionId = request.headers.get('mcp-session-id')
                     const session = await db.sessionBySessionID(sessionId)
-                    
+
                     if (!session) {
                         return new Response('Invalid session ID', {
                             status: 400,
@@ -879,7 +846,7 @@ class Handler {
                             }
                         })
                     }
-                    
+
                     const parameters = { ...args, 'device_key': _deviceKey }
                     const pushParams = Object.keys(parameters).reduce((obj, key) => {
                         obj[key.toLowerCase()] = parameters[key]
@@ -1060,12 +1027,12 @@ class Database {
                     'token': result.results[0].token,
                     'type': result.results[0].device_type || 'ios',
                 }
-                
+
                 cachedDeviceInfo[device_key] = deviceInfo
 
                 return deviceInfo
             }
-            
+
             return undefined
         }
 
@@ -1235,7 +1202,7 @@ class Util {
 
         this.newMCPSessionUUID = async () => {
             const uuid = crypto.randomUUID()
-            
+
             return `mcp-session-${uuid}`
         }
 
